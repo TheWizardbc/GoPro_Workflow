@@ -9,12 +9,14 @@
   <main>
     <h1>GoPro Workflow Privacy Policy</h1>
 
-    <p>Last updated: 23 November 2026</p>
+    <p>Last updated: 2 January 2027</p>
 
     <p>
       GoPro Workflow is a Windows desktop application for processing
       GoPro video and GPS data and optionally publishing validated
-      Street View sequences.
+      sequences to Mapillary and Google Street View. The application
+      runs on the user's own computer. Video, imagery, GPS data and
+      settings are processed locally.
     </p>
 
     <h2>Google authorization</h2>
@@ -37,6 +39,11 @@
       <li>link local upload records to the corresponding Google Street View sequence.</li>
     </ul>
 
+    <p>
+      Google authorization is optional. Sign-in takes place in the
+      user's normal system browser.
+    </p>
+
     <h2>Locally stored data</h2>
 
     <p>
@@ -51,12 +58,120 @@
       GoPro Workflow does not receive or store the user's Google password.
     </p>
 
+    <p>
+      The application also keeps the following data on the user's
+      computer: its settings file, log files, working and archived GPX
+      route files, and a cache of OpenStreetMap road data (see below).
+      None of this data is sent to the developer.
+    </p>
+
+    <h2>Update check</h2>
+
+    <p>
+      GoPro Workflow checks whether a newer version is available by
+      asking GitHub for the latest release of the project. The request
+      contains the name and version of the application. As with any
+      internet request, GitHub can see the IP address of the user's
+      computer. No personal data, files or GPS data are sent. GitHub's
+      own privacy statement applies to this request.
+    </p>
+
+    <h2>OpenStreetMap road data</h2>
+
+    <p>
+      To fill GPS gaps (for example in tunnels) and to check for drifting
+      GPS, GoPro Workflow downloads road data from a public OpenStreetMap
+      (Overpass) server. The requests are made by the application on the
+      user's computer, only when the option “Fill GPS gaps automatically”
+      and GPS route review are enabled.
+    </p>
+
+    <p>
+      The server is <code>overpass.private.coffee</code>, operated by
+      Private.coffee, a non-profit association under Austrian law. It is
+      a public Overpass instance that explicitly allows use in any
+      project. GoPro Workflow does not use the main Overpass instance
+      (overpass-api.de), because that server is meant for people who
+      edit or check OpenStreetMap and discourages programs that only
+      read the map. According to its operator, Private.coffee does not
+      store personal data and only logs non-sensitive metadata
+      temporarily to keep the service running.
+    </p>
+
+    <p>What is sent:</p>
+
+    <ul>
+      <li>
+        the coordinates of the map tiles (areas of about 2.5 × 2.5 km)
+        that cover the route of a recording. The area of the whole route
+        is requested, so the server can see where the user has recorded;
+      </li>
+      <li>
+        the IP address of the user's computer, as with any internet
+        request, and the name and version of the application, which
+        includes a link to the project page.
+      </li>
+    </ul>
+
+    <p>
+      No video, images, timestamps or account data are sent. The requests
+      are limited in number: the application requests several tiles
+      together in one request, one request at a time, with pauses
+      between requests.
+    </p>
+
+    <p>
+      Downloaded road data is kept in the folder <code>osm_maps</code>
+      under the temporary working location of the application, or in
+      <code>%LOCALAPPDATA%\GoProMapillaryWorkflow</code>. The file
+      names contain the map area, so the folder shows which areas the
+      user has recorded in. The data stays on the user's computer and
+      can be deleted at any time. The option “Keep the OpenStreetMap
+      roads on disk” can be switched off, in which case road data is
+      kept in memory only while the program is open.
+    </p>
+
+    <p>
+      Map data © OpenStreetMap contributors, available under the Open
+      Database License (ODbL).
+    </p>
+
+    <h2>Map display</h2>
+
+    <p>
+      The GPS route preview and editor show routes on a map. The map
+      background is loaded from third-party map tile servers (for
+      example Esri), so these providers can see which map areas are
+      displayed. Route coordinates themselves are not sent to them.
+    </p>
+
+    <h2>Mapillary</h2>
+
+    <p>
+      Mapillary upload is optional and is performed by the Mapillary
+      Tools program that is included with GoPro Workflow. Images and
+      their GPS positions are sent to Mapillary only when the user
+      starts an upload. GoPro Workflow does not receive or store the
+      user's Mapillary credentials. Mapillary's own terms and privacy
+      policy apply to uploaded content.
+    </p>
+
     <h2>Data sharing</h2>
 
     <p>
       Google account data and OAuth credentials are not sold or shared
       with third parties. Video, imagery and GPS information are sent to
-      Google only when the user explicitly requests a Street View upload.
+      Google or Mapillary only when the user explicitly requests an
+      upload.
+    </p>
+
+    <p>
+      The optional “Create Diagnostic Package” function bundles logs,
+      settings (with secrets removed) and system information into a ZIP
+      file on the user's computer. It is never sent automatically. The
+      user decides whether to share it, for example for support. Logs
+      can contain file names, folder names and GPS-related values; the
+      user should check them before sharing.
     </p>
 
     <h2>Removing access</h2>
