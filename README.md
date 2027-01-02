@@ -2,7 +2,7 @@
 
 GoPro Workflow is a Windows desktop application, written in Python, that processes footage from the **GoPro MAX 1**, **GoPro MAX 2**, **GoPro HERO series**, and **GoPro Mission 1 series** for use with **Mapillary** and **Google Street View**.
 
-It automates video preparation, GPMF metadata extraction and muxing, GPX generation, GPS validation and recovery, tunnel gap filling, optional Nadir processing, frame sampling, and Mapillary processing and upload. It also prepares Street View MP4/GPX pairs and can upload them to Google Street View and track their status.
+It automates video preparation, GPMF metadata extraction and muxing, GPX generation, GPS validation and recovery, gap, tunnel and drift handling, optional Nadir processing, time-based frame sampling, and Mapillary processing and upload. It also prepares Street View MP4/GPX pairs and can upload them to Google Street View and track their status.
 
 > [!IMPORTANT]
 > Always use the latest release. GoPro Workflow includes an automatic version checker. Development and beta builds may contain fixes that older public releases do not have.
@@ -24,13 +24,17 @@ The distributed Windows application uses a bundled production Desktop OAuth clie
 
 The OAuth application is intended for a limited group of known users and has not been independently verified by Google. Google may therefore show an **unverified app** warning the first time you authorize it.
 
+### OpenStreetMap requests
+
+To fill GPS gaps and check for drifting GPS, GoPro Workflow downloads road data from a public OpenStreetMap (Overpass) server. The map tiles along the **whole route** of each recording are requested, so the area you recorded in is sent to that server. Nothing else is sent. The tiles are kept on your computer in the folder `osm_maps`, whose file names show the areas you recorded in. The related options can be switched off under **Configuration > GPS Settings** (see [GPS gaps, tunnels, and drifting GPS](#gps-gaps-tunnels-and-drifting-gps)).
+
 ## Core principles
 
 - GoPro Workflow maintains one central, validated authority for GPS and timestamps.
 - Mapillary and Google Street View use the same validated route and timeline.
 - Neither Mapillary nor Google Street View is authoritative for the other.
 - GPS recovery is fail-safe and auditable.
-- Original GPS positions and timestamps are never invented. The only exception is tunnel gap filling, which is explicitly marked, logged, and limited to detected GPS outages along the mapped road (see [Tunnel detection and gap filling](#tunnel-detection-and-gap-filling)).
+- Original GPS positions and timestamps are never invented. The only exceptions are the filling of detected GPS gaps along the mapped road and the correction of confirmed GPS drift. They are explicitly marked, logged, shown in the GPS review and kept to a minimum (see [GPS gaps, tunnels, and drifting GPS](#gps-gaps-tunnels-and-drifting-gps)).
 - Unsafe outputs are blocked instead of being silently accepted.
 
 ## Features
@@ -39,7 +43,7 @@ The OAuth application is intended for a limited group of known users and has not
 
 - A Windows GUI built with Tkinter.
 - Separate workflows for GoPro MAX footage and for HERO/Mission 1 footage.
-- Configuration for source and target locations, video quality, GPU encoding, Nadir processing, Mapillary, and Google Street View.
+- Configuration for source and target locations, video quality, GPU encoding, Nadir processing, GPS review, Mapillary, and Google Street View.
 - Standard and Extended Output Logs, including TXT and XML output.
 - Detailed per-file workflow monitoring, with phase messages in each file's information bar.
 - Per-phase progress, queue, and upload tracking.
@@ -56,10 +60,10 @@ The packaged release is built around:
 - Manual selections for FFmpeg 9.0.1, 8.1.2, and 8.1.1.
 - An automatic fallback to FFmpeg 8.1.1 for NVENC compatibility with older NVIDIA drivers, where applicable.
 - **ExifTool 13.71**, with a minimum required runtime version of 13.64.
-- **Mapillary Tools 0.15.2** as the leading runtime, with **0.14.7** as a manual legacy fallback.
+- **Mapillary Tools 0.15.2** as the leading runtime. **Automatic** selects the newest versioned executable in `tools`; older bundled versions can be selected manually.
 - Portable ImageMagick for the restricted PNG-only Nadir workflow.
 
-A manually selected FFmpeg version stays active until **Automatic (FFmpeg 9.1)** is selected again.
+A manually selected FFmpeg or Mapillary Tools version stays active until **Automatic** is selected again.
 
 ## GoPro MAX 360-degree workflow
 
@@ -139,11 +143,13 @@ The preflight can detect:
 - Unrealistic speed discontinuities.
 - Isolated GPS jumps.
 - Displaced GPS clusters.
-- Gaps in GPS continuity, including suspected tunnels.
+- Gaps in GPS continuity, including suspected tunnels and short outages under a viaduct.
+- GPS that drifts while the camera still reports a good fix.
+- Routes that wind around one spot, such as the stairs of a tower.
 - Too few timed anchors.
 - Inconsistencies in the TimeWarp timeline.
 
-GPS5 sample timing is reconstructed from the GPMF stream so that coordinates match the video timeline.
+GPS5 sample timing is reconstructed from the GPMF stream so that coordinates match the video timeline. For TimeWarp, speed and profile checks are based on the real GPS time, not on the compressed video timeline.
 
 When a route cannot be recovered safely and no other enabled output needs it, GoPro Workflow skips unnecessary heavy processing such as Nadir encoding, muxing, metadata transfer, GPX generation, and Street View timestamp correction.
 
@@ -155,7 +161,7 @@ Supported operations:
 
 - Removing coordinate samples without usable timestamps.
 - Excluding invalid startup points, such as `fix=0`, an invalid DOP, or `0,0` coordinates.
-- Recovering duplicate timestamps.
+- Recovering duplicate timestamps. A single removed duplicate timestamp is treated as normalization, not as a GPS particularity.
 - Removing a limited number of locally backward timestamps.
 - Correcting isolated speed jumps.
 - Recovering short sequences of displaced points.
@@ -166,7 +172,7 @@ Supported operations:
 
 After every accepted correction, the active route is rebuilt, and all distances, speeds, courses, and acceleration transitions are recalculated.
 
-The GPS Vector Editor shows automatic corrections such as trims, so the user can see why a route was changed.
+The GPS Vector Editor shows automatic corrections, such as trims and filled gaps, as an orange dashed line with the original GPS, so the user can see why a route was changed.
 
 ## Iterative GPS recovery
 
@@ -188,21 +194,35 @@ Difficult routes are processed iteratively:
 - A maximum of 30 removed timed points per complete route.
 - A maximum of 10 recovery rounds.
 - A maximum bridge duration of 10 seconds.
-- No coordinate interpolation outside explicitly marked tunnel gap filling.
-- No timestamp interpolation.
+- No coordinate interpolation outside the explicitly marked gap filling described below.
+- No timestamp interpolation, except that untimed GPS5 samples get evenly spaced times inside their GPS second.
 - No point reordering.
 - A complete validation of the final route.
 
-If no safe recovery is possible, the item is rejected and moved to the run-specific `Needs_Review` structure with a machine-readable reason.
+If no safe recovery is possible, the item is rejected with a machine-readable reason. Its source files stay where they are. Moving them to a run-specific `Needs_Review` folder is optional (`MoveProblemFilesToNeedsReview` in `GoPro_Workflow.json`).
 
-## Tunnel detection and gap filling
+## GPS gaps, tunnels, and drifting GPS
 
-GoPro Workflow automatically detects suspected tunnels from GPS gaps, fix quality, and DOP values. When a tunnel is suspected, the route switches automatically to OpenStreetMap-based gap filling. The **Recordings contain tunnels** option is enabled by default.
+Three options under **Configuration > GPS Settings**, all enabled by default, control how GPS outages and drift are handled. They need **GPS route review** and the `<fix>` and `<pdop>` lines in `tools/gpx.fmt`.
 
-- The gap is filled along the mapped OSM road between the last valid point before the tunnel and the first valid point after it.
-- Where available, camera motion data supports the timing inside the gap.
-- Filled points are marked and logged, and they can be inspected in the GPS review.
-- If a gap cannot be filled safely, the route goes to GPS review instead.
+- **Fill GPS gaps automatically (tunnels, viaducts) along OpenStreetMap roads**
+  - Every GPX is first checked locally for gaps without a GPS fix. Recordings without a gap are not changed.
+  - A short gap (about 0.8 to 5 seconds, for example under a viaduct) gets a smooth line between the good GPS before and after it. That needs no review and is shown in Adjust GPS as an orange dashed line.
+  - A longer gap (a tunnel) is filled along the mapped OpenStreetMap road, using the camera motion sensors (braking, traffic jams, stops, exits). Such a route must be approved in the GPS review.
+  - This also covers long bicycle tunnels, roadworks and reversible lanes, GPS that needs some seconds to settle after a tunnel, and a parking garage at the end of a recording.
+  - When in doubt nothing is changed. The reason is logged and shown in Adjust GPS.
+  - Filling only moves coordinates. When GPS times or the number of timed points would change, the fill is undone for that file, so the route stays valid for Street View.
+- **Correct drifting GPS with map and gyroscope**
+  - The motion sensors of every recording are compared with the GPS. Between tall buildings or under a wide viaduct the GPS can drift while the camera reports a good fix.
+  - A drifting stretch is only put on the road when map and gyroscope both confirm it. Otherwise it is left unchanged and reported with its position in the video.
+  - Uncorrected drift of 15 m or more is an attention point: the file gets an orange card and does not continue automatically. Smaller drift is only a remark.
+  - The check is skipped when sensors and GPS do not agree, for example with a loose or hand-held camera.
+- **Keep the OpenStreetMap roads on disk**
+  - Roads are kept in tiles of about 2.5 × 2.5 km in the folder `osm_maps` under the temporary working location, or in `%LOCALAPPDATA%\GoProMapillaryWorkflow`.
+  - Tiles along the whole route are collected from all recordings and requested together from the public Overpass server, with pauses between requests. Tiles older than 7 days are refreshed in the background, and when that fails the tile on disk stays in use. Tiles are never deleted automatically.
+  - With this option off, roads are only kept in memory while the program is open.
+
+Gaps and drift are handled by modules contributed by Otto.
 
 ## Movement-profile detection
 
@@ -239,7 +259,8 @@ A point is never removed only because its calculated speed exceeds the active li
 - Acceleration around the transition.
 - Distance to the expected route corridor.
 - Issues remaining after the route is rebuilt.
-- Analysis of compact routes and intentional turnarounds.
+- Analysis of compact routes and intentional turnarounds. Every turnaround is judged separately, so a route with several U-turns is not blocked as a whole.
+- Detection of routes that wind around one spot. They are useless for Mapillary and Street View: a doubtful route needs review, a clear one (for example the stairs of a tower) is rejected and never sampled, processed, or uploaded.
 
 ## GPS review
 
@@ -248,11 +269,12 @@ Routes that need user review can be opened in the GPS Vector Editor. Available m
 The review workflow supports:
 
 - Route inspection at detailed zoom levels.
-- Display of automatic corrections and trims.
-- Safe removal of selected points.
-- Revalidation after edits.
+- Display of automatic corrections, trims, filled gaps, and the reason a gap or drift was not corrected.
+- Safe removal of selected points. The editor refuses to save when removed points leave a long straight connection without any GPS.
+- Revalidation after edits, with the same verdicts as the final check, including the winding-route check.
+- **Route is correct**: releases the route unchanged, without moving or deleting points. The decision is logged. A clear winding route asks for confirmation first.
 - Accepting legitimate speed warnings without deleting route points.
-- Explicit rejection.
+- **Reject file**: takes effect when **CONTINUE** is pressed. Until then it can be undone in Adjust GPS.
 - Audit logging of all decisions.
 
 ### GPS review behavior
@@ -262,13 +284,15 @@ You can configure how the workflow continues while routes are under review:
 - **Wait for all routes** (default): processing continues only after every route has been reviewed.
 - **Continue with approved routes**: approved items continue immediately, while items that need review are set aside and wait.
 
-Items that are set aside are never sampled, processed, or uploaded until they are explicitly accepted. Their monitor bar turns completely red, and the text below the bar explains why.
+Combined with **Automatically continue GPS review after 10 seconds when routes have no particularities**, routes without particularities continue on their own and routes that need a check are set aside.
+
+Items that are set aside are never sampled, processed, or uploaded until they are explicitly accepted. Their monitor bar turns completely red, and the text below the bar explains why. Their source files stay where they are.
 
 A successful final validation replaces a provisional early-review state. Downstream processing stays blocked until a route is definitively accepted or rejected.
 
 ## Mapillary integration
 
-- Mapillary Tools 0.15.2 is the leading runtime, and 0.14.7 is available as a manual fallback.
+- Mapillary Tools 0.15.2 is the leading runtime. Older bundled versions can be selected manually.
 - The workflow runs its own central GPX and timestamp validation before Mapillary processing.
 - Supported actions:
   - Sample, Process, and Upload.
@@ -280,11 +304,21 @@ A successful final validation replaces a provisional early-review state. Downstr
 - Mapillary output is parsed independently of timestamped log prefixes.
 - Upload success, duplicates, processing status, and cleanup status are kept as separate data.
 
+### Time-based sampling
+
+Every recording (MAX and HERO/Mission 1) is sampled by time instead of by distance:
+
+1. The sampling interval follows from the top speed of the validated GPS route.
+2. `mapillary_tools` extracts the images from the whole video. It no longer decides from its own reading of the GPS which part of the video is used.
+3. GoPro Workflow writes the validated route into the images and thins out the extra images of slow driving or standing still, so the configured sample distance still applies.
+
+This needs more time and temporary disk space than distance sampling. A recording without usable GPS at the start falls back to distance sampling. Setting `MapillarySamplingMode` to `distance` in `GoPro_Workflow.json` restores distance sampling for all recordings.
+
 ### Sample-range protection
 
 Before a full-route GPS override is applied, the workflow compares the time range of the Mapillary samples with the video duration.
 
-If the sample range is clearly truncated, the item is blocked instead of being stretched over the complete GPX route. A blocked item is never marked as OK, never gets a GPX override, and is never queued for processing or upload. It is moved to `Needs_Review` with the reason `MAPILLARY_SAMPLE_TIME_RANGE_TRUNCATED`.
+If more than 5 seconds and more than 1% of the video is missing at the start or at the end, the item is blocked instead of being stretched over the complete GPX route. A blocked item is never marked as OK, never gets a GPX override, and is never queued for processing or upload. Long gaps between time-sampled images are reported as well.
 
 Distributed authority anchors are checked at approximately:
 
@@ -292,15 +326,23 @@ Distributed authority anchors are checked at approximately:
 0%, 10%, 25%, 50%, 75%, 90%, 100%
 ```
 
+### Images rejected by Mapillary
+
+When `mapillary_tools process` rejects only a few images with a zig-zag error (at most 1% of the images, and not more than 3 in a row), those images stay out of the upload and the rest continues. In every other case the item is set aside.
+
 ## Google Street View preparation
 
 - GPX generation from validated GoPro telemetry.
-- Creation of compatible MP4/GPX pairs.
+- Creation of compatible MP4/GPX pairs in `SVS_Prepared_Files`.
 - Synchronization of the QuickTime header with the first valid GPX timestamp.
 - Validation of critical QuickTime date fields.
 - Separate routes for MAX 1 Standard, MAX 2 Standard, and supported TimeWarp footage.
 - Optional removal of audio from the prepared Street View video.
 - Fail-safe rejection when a valid pair cannot be produced.
+
+### MAX 1 with a corrected route
+
+A standard MAX 1 video whose route was corrected in Adjust GPS (or by a reviewed gap fill) is delivered only as a Street View pair: the video without GPMF and audio, together with the corrected GPX. The separate MAX 1 MP4 copy with the original GPS route is not made for it. Without corrections, the existing MAX 1 route (MP4 copy with GPMF) is unchanged.
 
 ### Synchronized QuickTime fields
 
@@ -354,7 +396,7 @@ Features:
 - 8-bit and 10-bit video handling.
 - Preservation of equirectangular projection metadata.
 - Codec-aware capacity, including one heavy CineForm task at a time.
-- Waits for available memory before starting heavy tasks.
+- Waits for available memory before starting heavy tasks, with a flashing taskbar button.
 
 ## GPU encoding
 
@@ -373,8 +415,8 @@ Automatic mode uses FFmpeg 9.1. FFmpeg 8.1.1 remains available as an automatic N
 - GoPro Mission 1 support through the HERO workflow.
 - Internal GPMF handling.
 - Configurable frame-sampling distance.
-- Frame extraction with FFmpeg.
-- GPS validation, tunnel gap filling, and review.
+- Time-based frame extraction with `mapillary_tools`.
+- GPS validation, gap filling, drift handling, and review.
 - Mapillary processing and optional upload.
 - The same monitoring, result store, cleanup, and reporting architecture as the MAX workflow, where technically applicable.
 
@@ -388,9 +430,10 @@ Run resume is intentionally available only for the MAX workflow. Normal Pause/Co
 - Route distance is stored once per item and reused without a final GPX rescan.
 - Dynamic waiting queues that exclude active tasks.
 - Clear status separation between working, waiting, and waiting for review.
+- A rejected route is shown as rejected, not as a failure of a later phase.
 - Responsive GUI updates with coalesced progress output.
-- `Needs_Review` output for rejected, skipped, and failed items.
-- Verified cleanup with source and destination checks.
+- Problem files are retained in place. Moving them to `Needs_Review` is optional.
+- Verified cleanup with source and destination checks. After a successful run the workflow also removes its own route copies, manifests, and correction overlays. An edited route (`_manual_edited.gpx`) is only removed when an identical copy is archived or archiving is off. Items in review, set aside, blocked, or not completed keep everything.
 - Results are frozen before final reporting.
 - No expensive final ffprobe, GPX, or JPEG rescan during normal reporting.
 - Synchronized completion of the TXT and XML logs.
@@ -405,7 +448,7 @@ To run from source, you need:
 
 1. Python 3.x.
 2. FFmpeg and FFprobe.
-3. ExifTool 13.64 or newer, including `tools/gpx.fmt`.
+3. ExifTool 13.64 or newer, including `tools/gpx.fmt` with the `<fix>` and `<pdop>` lines.
 4. Mapillary Tools (0.15.2 recommended).
 5. ImageMagick, or the packaged portable ImageMagick directory.
 6. The required Python dependencies, such as Pillow, tkintermapview, and pywebview where used.
@@ -422,7 +465,7 @@ The application expects bundled runtimes under `tools/`. Runtime locations are n
 2. Select **Automatic (FFmpeg 9.1)** unless you need a specific compatibility version.
 3. If you want to upload to Mapillary, select or authenticate the local Mapillary profile.
 4. Configure the Mapillary sample distance and upload workers.
-5. Choose the GPS review behavior (**Wait for all routes** or **Continue with approved routes**).
+5. Under **GPS Settings**, enable GPS route review, choose the review behavior (**Wait for all routes** or **Continue with approved routes**), and check the three gap, drift, and map options.
 6. If you want to upload to Street View, sign in with Google under **Google Street View upload**.
 7. Select the MAX or the HERO/Mission 1 workflow.
 8. Choose the processing and upload actions you need.
@@ -437,7 +480,7 @@ The application expects bundled runtimes under `tools/`. Runtime locations are n
 
 - Keep each `.360` file and its stitched video under the same base name.
 - GPS recovery is intentionally fail-safe.
-- Apart from marked tunnel gap filling, no synthetic GPS positions or timestamps are generated.
+- Apart from marked gap filling and confirmed drift correction, no synthetic GPS positions or timestamps are generated.
 - A successful GPS correction does not replace the final MP4/GPX synchronization checks.
 - Google Street View and Mapillary uploads are separate actions with separate statuses.
 - Always review the GPS preflight, recovery, correction, and final result summaries.
@@ -469,6 +512,14 @@ Useful prefixes include:
 [GPS FIX]
 [GPS REVIEW]
 [GPS SUMMARY]
+[GPS TUNNEL CHECK]
+[GPS TUNNEL SUSPECTED]
+[GPS TUNNEL NOT FILLED]
+[GPS DRIFT]
+[GPS COIL REJECTED]
+[OSM CACHE]
+[OSM FETCH]
+[MAPILLARY TIME SAMPLING]
 [MAPILLARY SAMPLE COVERAGE]
 [MAPILLARY GPS AUTHORITY]
 [SVS API]
@@ -482,13 +533,23 @@ Useful prefixes include:
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed release notes.
 
+### Version 6.8.2
+
+- Every recording is sampled by time and gets the validated route, with a fallback to distance sampling.
+- Short GPS gaps, tunnels, and drifting GPS are handled with OpenStreetMap and the camera motion sensors, including bicycle tunnels and roadworks.
+- OpenStreetMap roads are kept on disk in tiles and requested together, with pauses between requests.
+- Added **Route is correct** to the GPS review, a Reject that can be undone until CONTINUE, and detection of routes that wind around one spot.
+- A MAX 1 video with a corrected route is delivered as a Street View pair.
+- Workflow files are cleaned up after a successful run, and problem files stay where they are.
+- Improved the final report and the Workflow Monitor.
+
 ### Version 6.8.1
 
 - Added automatic tunnel detection with OSM-based gap filling, enabled by default.
 - Added a configurable GPS review behavior: wait for all routes (default) or continue with approved routes while flagged items wait.
 - Trimming of stationary GPS drift at the start and end of a route, made visible in the GPS Vector Editor.
-- A truncated Mapillary sample range now blocks the item completely and moves it to `Needs_Review`.
-- Adopted Mapillary Tools 0.15.2 (0.14.7 as legacy fallback) and ExifTool 13.71.
+- A truncated Mapillary sample range now blocks the item completely.
+- Adopted Mapillary Tools 0.15.2 and ExifTool 13.71.
 - Improved Workflow Monitor status: phase messages in the per-file information bars, a clear difference between working and waiting, and fully red bars for deferred items.
 - Notification when the workflow is waiting for available memory.
 
@@ -545,7 +606,7 @@ These tools are distributed unmodified as prebuilt binaries. Their source code i
 
 - **Mapillary**: image uploads are subject to the Mapillary Terms of Use.
 - **Google Street View Publish API**: uploads are subject to the Google APIs Terms of Service and the Street View policies.
-- **OpenStreetMap**: map display and tunnel gap filling use OpenStreetMap data. © OpenStreetMap contributors, available under the Open Database License (ODbL).
+- **OpenStreetMap**: map display, gap filling, and drift correction use OpenStreetMap data. © OpenStreetMap contributors, available under the Open Database License (ODbL). Road data is requested from the public Overpass server `overpass.private.coffee`, as described in [OpenStreetMap requests](#openstreetmap-requests).
 - **Esri map tiles**: the Streets and Satellite map layers are © Esri and its data providers.
 
 ### Trademarks
